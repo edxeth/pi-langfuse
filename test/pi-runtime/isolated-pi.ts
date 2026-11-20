@@ -8,6 +8,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -282,7 +283,32 @@ async function importPiAi(): Promise<PiAiModule> {
 			`@earendil-works/pi-ai not found in the repo dependency tree: ${candidates.join(", ")}`,
 		);
 	}
-	return import(pathToFileURL(entry).href) as Promise<PiAiModule>;
+	const piAi = (await import(pathToFileURL(entry).href)) as Omit<
+		PiAiModule,
+		"Type"
+	>;
+	return { ...piAi, Type: await importSdkTypeBox(repoRoot) };
+}
+
+/**
+ * Since Pi 1.5.0, pi-ai no longer re-exports TypeBox's `Type`; Pi gives
+ * extensions the TypeBox its SDK depends on. Load that same copy, resolved
+ * from the installed SDK, for the tool schemas the scenarios register.
+ */
+async function importSdkTypeBox(repoRoot: string): Promise<PiAiModule["Type"]> {
+	const sdkRequire = createRequire(
+		join(
+			repoRoot,
+			"node_modules",
+			"@earendil-works",
+			"pi-coding-agent",
+			"package.json",
+		),
+	);
+	const typebox = (await import(
+		pathToFileURL(sdkRequire.resolve("typebox")).href
+	)) as { Type: PiAiModule["Type"] };
+	return typebox.Type;
 }
 
 /** Default bound on how long a caller waits for a case to finish closing. */

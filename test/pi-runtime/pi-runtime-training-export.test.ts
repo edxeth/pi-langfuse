@@ -234,9 +234,31 @@ describe("training export from real raw-trace records", () => {
 			content: "TOOLOUT",
 		});
 		expect(messages[1]).toEqual({ role: "user", content: "hi there" });
-		expect(String(messages[0]?.content)).toContain(
-			"You are an expert coding assistant operating inside pi",
+		// The system message carries the prompt Pi built and sent, in the
+		// wire's order, whatever Pi's wording: no fixed prompt text.
+		const wireSystem = wire[0] as {
+			role: string;
+			content?: unknown;
+			sections?: Record<string, string | null>;
+		};
+		expect(wireSystem.role).toBe("system");
+		const wireSystemParts = [
+			wireSystem.content,
+			...Object.values(wireSystem.sections ?? {}),
+		].filter(
+			(part): part is string => typeof part === "string" && part.length > 0,
 		);
+		expect(wireSystemParts.length).toBeGreaterThan(0);
+		const sampleSystem = String(messages[0]?.content);
+		let searchFrom = 0;
+		for (const part of wireSystemParts) {
+			const at = sampleSystem.indexOf(part, searchFrom);
+			expect(
+				at,
+				`system prompt part missing or out of order: ${part.slice(0, 60)}`,
+			).toBeGreaterThanOrEqual(0);
+			searchFrom = at + part.length;
+		}
 		expect(messages[4]).toEqual({ role: "assistant", content: "final answer" });
 		expect(sample).toMatchObject({
 			consent: "granted",
