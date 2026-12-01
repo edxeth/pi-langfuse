@@ -1,8 +1,19 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runLangfuseInit } from "./local-init.js";
+
+const CLICKHOUSE_SYSTEM_LOGS_MOUNT =
+	"      - ./clickhouse-system-logs.xml:/etc/clickhouse-server/config.d/pi-langfuse-system-logs.xml:ro\n";
+
+function composeService(compose: string, service: string) {
+	return compose
+		.split(new RegExp(`^  ${service}:\\n`, "m"))[1]
+		?.split(/^ {2}\S|^\S/m)[0];
+}
 
 type Notification = { message: string; type?: string };
 
@@ -105,6 +116,62 @@ describe("/langfuse-init", () => {
 		expect(dirMode & 0o077).toBe(0);
 		expect(composeMode & 0o022).toBe(0);
 	});
+
+	// Requirement: ClickHouse (UID 101 in its container) reads a config.d file
+	// that bounds its system logs; init ships it and Compose mounts it read-only.
+	it("local init ships a ClickHouse config that bounds system logs", async () => {
+		await runLangfuseInit("--yes --no-start", createContext([]));
+
+		const dir = join(agentDir, "langfuse");
+		const xmlMode =
+			(await stat(join(dir, "clickhouse-system-logs.xml"))).mode & 0o777;
+		expect(xmlMode).toBe(0o644);
+		const compose = await readFile(join(dir, "docker-compose.yml"), "utf-8");
+		const clickhouse = composeService(compose, "clickhouse");
+		expect(clickhouse).toContain(CLICKHOUSE_SYSTEM_LOGS_MOUNT);
+		expect(compose.split("clickhouse-system-logs.xml")).toHaveLength(2);
+	});
+
+	// Requirement: the ClickHouse config stays readable by UID 101 under a strict
+	// umask, while secrets stay owner-only.
+	it("keeps the ClickHouse config world-readable and secrets owner-only under umask 077", async () => {
+		const script = join(agentDir, "init-under-umask.mjs");
+		await writeFile(
+			script,
+			`process.umask(0o077);
+const { runLangfuseInit } = await import(process.argv[2]);
+const ctx = { hasUI: false, ui: { notify() {}, input: async () => undefined, confirm: async () => false, select: async () => undefined } };
+await runLangfuseInit("--yes --no-start", ctx);
+`,
+		);
+		const moduleUrl = new URL("./local-init.ts", import.meta.url).href;
+		// vite-node loads the TypeScript module on every supported Node (>=22),
+		// with or without native type stripping. The child inherits the
+		// sandboxed environment pinned by test/setup.ts.
+		const viteNode = fileURLToPath(
+			new URL("../node_modules/.bin/vite-node", import.meta.url),
+		);
+		const child = spawn(viteNode, [script, moduleUrl], {
+			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+			stdio: ["ignore", "ignore", "pipe"],
+		});
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += chunk;
+		});
+		const code = await new Promise<number | null>((resolve, reject) => {
+			child.on("error", reject);
+			child.on("close", resolve);
+		});
+		expect(code, stderr).toBe(0);
+
+		const dir = join(agentDir, "langfuse");
+		const mode = async (name: string) =>
+			(await stat(join(dir, name))).mode & 0o777;
+		expect(await mode("clickhouse-system-logs.xml")).toBe(0o644);
+		expect(await mode(".env")).toBe(0o600);
+		expect(await mode("pi-langfuse.json")).toBe(0o600);
+	}, 15000);
 
 	it("writes remote pi-langfuse.json with owner-only permissions", async () => {
 		await runLangfuseInit(

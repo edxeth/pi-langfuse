@@ -13,6 +13,7 @@ Run this command inside Pi:
 The command creates `$PI_CODING_AGENT_DIR/langfuse/` with:
 
 - `docker-compose.yml` for Langfuse web, worker, Postgres, ClickHouse, Redis, and MinIO;
+- `clickhouse-system-logs.xml`, a ClickHouse config file that bounds its own system logs (see [ClickHouse system logs](#clickhouse-system-logs));
 - `.env` with generated database, storage, and Langfuse initialization secrets;
 - `pi-langfuse.json` with the generated project keys and local host.
 
@@ -45,6 +46,40 @@ PI_LANGFUSE_AUTOSTART=0 pi
 ```
 
 Set `PI_LANGFUSE_AUTOSTART=1` to force autostart when the configuration does not enable it. Docker Compose starts in detached mode; inspect `docker compose ps` or logs to confirm service readiness.
+
+## ClickHouse system logs
+
+ClickHouse writes its own diagnostic tables in the `system` database and, by default, keeps them forever; on a busy local stack they can outgrow the Langfuse data by many gigabytes. Local init writes `clickhouse-system-logs.xml` (mode `0644`, because ClickHouse runs as UID 101) and mounts it read-only into the ClickHouse service at `/etc/clickhouse-server/config.d/pi-langfuse-system-logs.xml`. The file:
+
+- turns off `trace_log`, `metric_log`, `asynchronous_metric_log`, `query_metric_log`, `opentelemetry_span_log`, and `processors_profile_log`;
+- keeps `text_log` (level `warning`) and `part_log` for 7 days and `error_log` for 30 days.
+
+`query_log` is left alone because Langfuse reads it.
+
+Stacks created before this file existed can add it by hand. Run every command in the stack directory, in a quiet window: no Pi session has sent traces for several minutes and no Langfuse background migration is running (`docker compose logs langfuse-worker`). If you cannot confirm that, wait.
+
+1. Render the file: run `/langfuse-init --yes --local --no-start --dir <empty-temp-dir>` with a new, empty, private directory, copy only `<empty-temp-dir>/clickhouse-system-logs.xml` into the stack directory with `install -m 0644`, and delete `<empty-temp-dir>`. That command also writes throwaway secrets and prints a login and a `PI_LANGFUSE_CONFIG` hint; ignore them. It starts nothing.
+2. Record a baseline:
+   - `cp docker-compose.yml docker-compose.yml.bak`;
+   - the image: `docker inspect -f '{{.Image}}' $(docker compose ps -q clickhouse)` must equal `docker image inspect -f '{{.Id}}' <clickhouse image from docker-compose.yml>`; stop if they differ;
+   - the mounts: `docker inspect -f '{{range .Mounts}}{{.Name}}:{{.Destination}} {{end}}' $(docker compose ps -q clickhouse)`;
+   - the newest trace in Langfuse.
+3. Add `- ./clickhouse-system-logs.xml:/etc/clickhouse-server/config.d/pi-langfuse-system-logs.xml:ro` to the `volumes` of the `clickhouse` service and run `docker compose config --quiet`.
+4. Stop the worker while ClickHouse still runs: note the time, then `docker compose stop -t 120 langfuse-worker`. On SIGTERM the worker stops taking jobs and flushes its buffered ClickHouse writes. Continue only if all of these hold, and otherwise start the worker again and stop:
+   - `docker compose logs --since <time> langfuse-worker` contains `ClickhouseWriter shutdown complete.` and later `Shutdown complete, exiting process...` (if these are missing, Docker killed the worker at the 120-second limit before it finished);
+   - `docker compose logs --since <time> langfuse-worker | grep -E "dropped|ClickHouse Writer failed|non-retryable|ClickhouseWriter\.(flush|flushAll|addToQueue|writeToClickhouse)"` prints nothing.
+5. Recreate only ClickHouse from the local image, then start the worker: `docker compose up -d --no-deps --pull never clickhouse`, wait until `docker compose ps clickhouse` shows `healthy`, then `docker compose start langfuse-worker`.
+6. Check the result:
+   - the image and mounts from step 2 are unchanged, apart from the new config file;
+   - `docker compose exec clickhouse grep -cE "<(trace_log|metric_log|asynchronous_metric_log|query_metric_log|opentelemetry_span_log|processors_profile_log)>" /var/lib/clickhouse/preprocessed_configs/config.xml` prints `0`: the six logs are gone from the merged config;
+   - `docker compose exec clickhouse sh -c 'clickhouse-client --user clickhouse --password "$CLICKHOUSE_PASSWORD" -n -q "SYSTEM FLUSH LOGS; SHOW CREATE TABLE system.text_log; SHOW CREATE TABLE system.part_log; SHOW CREATE TABLE system.error_log"' | grep -o "TTL event_date + toIntervalDay([0-9]*)"` prints the days `7`, `7` and `30`, in that order;
+   - `docker compose exec clickhouse sh -c 'clickhouse-client --user clickhouse --password "$CLICKHOUSE_PASSWORD" -q "SELECT count() FROM system.query_log WHERE event_time > now() - 300"'` prints more than `0`: query logging, which Langfuse reads, still works;
+   - Langfuse still shows the newest trace from step 2, and a new Pi prompt arrives as a new trace;
+   - the worker logs since step 5 show none of the error lines from step 4.
+
+A disabled log keeps its old table on disk, so do not test for its absence. To roll back, restore `docker-compose.yml.bak` and repeat steps 2 (image check), 4 and 5. This restores logging, not history that a TTL has already deleted.
+
+ClickHouse keeps the tables of disabled logs and renames a log table whose definition changed (for example to `text_log_1`), with their old rows, so the change frees no disk on an existing stack by itself. Dropping those tables is a separate decision, taken only after the checks above pass, naming each table: never `system.query_log` or its `query_log_<n>` archives, and nothing in the `default` database.
 
 ## Remote instances
 

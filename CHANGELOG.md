@@ -4,6 +4,10 @@ Notes for v2.1.2 and earlier are on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+### Added
+
+- Local `/langfuse-init` now writes `clickhouse-system-logs.xml` and mounts it read-only into ClickHouse's `config.d`. It turns off six ClickHouse diagnostic logs that nothing in the stack reads and keeps `text_log` and `part_log` for 7 days and `error_log` for 30 days, so these tables no longer grow without bound. `query_log` is unchanged because Langfuse reads it. Existing stacks can add the file by hand; see [ClickHouse system logs](docs/self-hosting.md#clickhouse-system-logs).
+
 ## [3.0.0] - 2026-10-28
 
 ### New Features

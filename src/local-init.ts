@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -243,6 +243,35 @@ DIRECT_URL=postgresql://postgres:${postgresPassword}@postgres:5432/postgres
 `;
 }
 
+// Mounted into ClickHouse's config.d. ClickHouse keeps its own diagnostic
+// logs forever by default; this stack does not read most of them.
+function clickhouseSystemLogsFile() {
+	return `<clickhouse>
+    <!-- Diagnostics nobody in this stack reads: turn them off. -->
+    <trace_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+    <processors_profile_log remove="1"/>
+
+    <!-- Keep, but short and quieter. -->
+    <text_log>
+        <level>warning</level>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </text_log>
+    <part_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </part_log>
+    <error_log>
+        <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+    </error_log>
+
+    <!-- Not touched: query_log (Langfuse reads it), asynchronous_insert_log (already 3 days). -->
+</clickhouse>
+`;
+}
+
 function dockerComposeFile(webPort: number) {
 	return `services:
   langfuse-worker:
@@ -335,6 +364,7 @@ function dockerComposeFile(webPort: number) {
     volumes:
       - langfuse_clickhouse_data:/var/lib/clickhouse
       - langfuse_clickhouse_logs:/var/log/clickhouse-server
+      - ./clickhouse-system-logs.xml:/etc/clickhouse-server/config.d/pi-langfuse-system-logs.xml:ro
     ports:
       - 127.0.0.1:18123:8123
       - 127.0.0.1:19000:9000
@@ -452,6 +482,26 @@ async function safeWrite(path: string, content: string) {
 	await writeFile(path, content, { mode: ownerOnly ? 0o600 : 0o644 });
 }
 
+// For a file a container user other than the owner must read: 0644 whatever
+// the umask, which would otherwise narrow the create mode.
+async function safeWriteWorldReadable(path: string, content: string) {
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(path, "wx", 0o644);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+			throw new Error(`Refusing to overwrite existing file: ${path}`);
+		}
+		throw error;
+	}
+	try {
+		await handle.chmod(0o644);
+		await handle.writeFile(content);
+	} finally {
+		await handle.close();
+	}
+}
+
 export async function runLangfuseInit(
 	args: string,
 	ctx: ExtensionCommandContext,
@@ -552,6 +602,10 @@ export async function runLangfuseInit(
 	}
 
 	if (options.mode === "local" && localBinding) {
+		await safeWriteWorldReadable(
+			join(options.dir, "clickhouse-system-logs.xml"),
+			clickhouseSystemLogsFile(),
+		);
 		await safeWrite(
 			join(options.dir, "docker-compose.yml"),
 			dockerComposeFile(localBinding.webPort),
