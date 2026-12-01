@@ -104,11 +104,41 @@ Flags and exact behavior are in [Commands](./docs/commands.md).
 
 ## How it works
 
-```text
-Pi event --> pi-langfuse (redacts) --+--> Langfuse server
-                                     +--> raw trace JSONL (optional)
+Pi writes its own session file. The extension redacts its copy of each event, then sends it to Langfuse and, if enabled, appends it to a raw trace file.
 
-Pi session files: written by Pi itself, never changed by this extension
+```text
+                              YOU TYPE A PROMPT
+                               pi "..."
+                                      |
+                   +------------------+------------------+
+                   |                                     |
+                   v                                     v
+    +---------------------------+         +---------------------------+
+    |   Pi session JSONL        |         |   pi-langfuse extension    |
+    |   (Pi core writes this)   |         |                           |
+    |                           |         |   sanitize() runs BEFORE  |
+    |   Unredacted originals.  |         |   every write boundary    |
+    |   pi-langfuse never       |         |                           |
+    |   touches these.          |         |   Redacts: secrets, keys, |
+    |                           |         |   tokens, PII, credentials|
+    |   ~/.pi/agent/            |         |   blobs, assignments.     |
+    |     sessions/             |         |                           |
+    +---------------------------+         +------+------------+-------+
+                                                 |            |
+                                     +-----------+            +----------+
+                                     v                                   v
+                      +-------------------------+           +------------------+
+                      |   Raw trace JSONL       |           |   Langfuse       |
+                      |   (if enabled)          |           |   server         |
+                      |                         |           |                  |
+                      |   Append-only companion |           |   Local:         |
+                      |   Redacted on write.   |           |   localhost:3100 |
+                      |                         |           |   Cloud:         |
+                      |   langfuse/raw-traces/  |           |   cloud.langfuse |
+                      +-------------------------+           |                  |
+                                                          |   Redacted on   |
+                                                          |   send.         |
+                                                          +------------------+
 ```
 
 Each prompt produces this tree in Langfuse:
