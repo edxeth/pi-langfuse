@@ -1,6 +1,6 @@
 # pi-langfuse
 
-[Langfuse](https://langfuse.com) tracing for [Pi Coding Agent](https://github.com/mariozechner/pi-coding-agent). Every prompt, turn, model response, and tool call becomes a trace with token usage and cost. The extension redacts secrets and common personal data before anything leaves your machine.
+[Langfuse](https://langfuse.com) tracing for [Pi Coding Agent](https://pi.dev). Every prompt, turn, model response, and tool call becomes a trace with token usage and cost. The extension redacts secrets and common personal data before anything leaves your machine.
 
 ![Traces in Langfuse UI](./docs/screenshot-trace.png)
 ![Export pipeline output](./docs/screenshot-export.png)
