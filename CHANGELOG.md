@@ -12,6 +12,10 @@ Notes for v2.1.2 and earlier are on the [GitHub releases page](https://github.co
 
 - Changed the README to a short overview. The full settings table, command flags, prompt score details, raw trace record types, and the export and training record rules moved unchanged to [Configuration](docs/configuration.md), [Commands](docs/commands.md), [Prompt scores](docs/scores.md), [Raw traces](docs/raw-traces.md), and [Export pipeline](docs/export.md). Links to the old README sections for these topics no longer resolve.
 
+### Fixed
+
+- Fixed installs pulling in `cross-spawn` 7.0.6 through Pi, which has a command-injection flaw on Windows when it spawns batch files ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)). The package now overrides it to 7.1.0 or later.
+
 ## [3.0.0] - 2026-10-28
 
 ### New Features

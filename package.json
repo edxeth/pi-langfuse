@@ -86,7 +86,8 @@
 	"overrides": {
 		"release-it": {
 			"undici": "6.29.1"
-		}
+		},
+		"cross-spawn": "^7.1.0"
 	},
 	"peerDependenciesMeta": {
 		"@axnic/pi-extension-settings": {
