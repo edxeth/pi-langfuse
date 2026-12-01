@@ -168,10 +168,12 @@ try {
 	}
 
 	// Stage 1: the real production install in the clone when the registry (or
-	// cache) can resolve the dependency tree.
+	// cache) can resolve the dependency tree. npm 12 reports lifecycle scripts
+	// at notice level ("npm notice run <pkg> prepare"), so a quieter level
+	// would hide the prepare run this smoke asserts.
 	const cloneNodeModules = join(cloneDirectory, "node_modules");
 	const registryInstall = runNpm(
-		["install", "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error"],
+		["install", "--omit=dev", "--no-audit", "--no-fund", "--loglevel=notice"],
 		cloneDirectory,
 	);
 	const registryOutput = `${registryInstall.stdout}\n${registryInstall.stderr}`;
@@ -209,7 +211,7 @@ try {
 				"--offline",
 				"--no-audit",
 				"--no-fund",
-				"--loglevel=error",
+				"--loglevel=notice",
 			],
 			installFixtureDirectory,
 		);
