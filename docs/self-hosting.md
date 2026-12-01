@@ -66,7 +66,7 @@ Stacks created before this file existed can add it by hand. Run every command in
    - the newest trace in Langfuse.
 3. Add `- ./clickhouse-system-logs.xml:/etc/clickhouse-server/config.d/pi-langfuse-system-logs.xml:ro` to the `volumes` of the `clickhouse` service and run `docker compose config --quiet`.
 4. Stop the worker while ClickHouse still runs: note the time, then `docker compose stop -t 120 langfuse-worker`. On SIGTERM the worker stops taking jobs and flushes its buffered ClickHouse writes. Continue only if all of these hold, and otherwise start the worker again and stop:
-   - `docker compose logs --since <time> langfuse-worker` contains `ClickhouseWriter shutdown complete.` and later `Shutdown complete, exiting process...` (if these are missing, Docker killed the worker at the 120-second limit before it finished);
+   - `docker compose logs --since <time> langfuse-worker` contains `ClickhouseWriter shutdown complete.` and later `Shutdown complete, exiting process...` (if these are missing, Docker killed the worker at the 120-second limit before it finished). The worker process does not exit by itself after the second line, so Docker still waits out the limit and reports exit code 137; that is expected;
    - `docker compose logs --since <time> langfuse-worker | grep -E "dropped|ClickHouse Writer failed|non-retryable|ClickhouseWriter\.(flush|flushAll|addToQueue|writeToClickhouse)"` prints nothing.
 5. Recreate only ClickHouse from the local image, then start the worker: `docker compose up -d --no-deps --pull never clickhouse`, wait until `docker compose ps clickhouse` shows `healthy`, then `docker compose start langfuse-worker`.
 6. Check the result:
