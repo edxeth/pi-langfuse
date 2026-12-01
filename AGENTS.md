@@ -40,4 +40,4 @@ When modifying tracing logic, you MUST maintain the following hierarchy:
 
 ## Committed Examples
 
-- **Real identities**: When writing docs, plans, or test fixtures from real traces or sessions, replace home paths, user names, and private repository names with placeholders (`/home/<user>`, `<owner>/<repo>`). `package.json` keeps `docs/plans/` out of the npm package, but a push publishes it on GitHub.
+- **Real identities**: When writing docs, plans, or test fixtures from real traces or sessions, replace home paths, user names, and private repository names with placeholders (`/home/<user>`, `<owner>/<repo>`). `docs/plans/` is git-ignored (`.gitignore`) and kept out of the npm package (`package.json` `files`), so plans stay local.

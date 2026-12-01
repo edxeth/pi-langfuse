@@ -7,3 +7,4 @@ config.json
 dist/
 .npmrc
 .pi/
+docs/plans/

@@ -84,4 +84,4 @@ Refs: `b8c638b`
 
 Fixed secrets that redaction missed: assignments written in prose, after JSON, or inside JSON strings, bare-word values after sensitive quoted keys, and values that end in escaped backslashes. The same scanner serves live redaction and the export's secret scan.
 
-Where a quote could either end a string or start a value, the whole text is now omitted instead of guessed. The known limits are listed in the [trace-quality plan](docs/plans/2026-10-13-trace-quality-optimization-plan.md).
+Where a quote could either end a string or start a value, the whole text is now omitted instead of guessed. The known limits are listed in the [trace-quality plan](https://github.com/edxeth/pi-langfuse/blob/c3423feda5e56b55a454554aa7e5485b596677df/docs/plans/2026-10-13-trace-quality-optimization-plan.md).
