@@ -4,6 +4,12 @@ Notes for v2.1.2 and earlier are on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-01
+
+### New Features
+
+- **Bounded ClickHouse logs**: New local stacks stop ClickHouse's own log tables from growing without limit. See [ClickHouse system logs](docs/self-hosting.md#clickhouse-system-logs).
+
 ### Added
 
 - Local `/langfuse-init` now writes `clickhouse-system-logs.xml` and mounts it read-only into ClickHouse's `config.d`. It turns off six ClickHouse diagnostic logs that nothing in the stack reads and keeps `text_log` and `part_log` for 7 days and `error_log` and `query_log` for 30 days, so these tables no longer grow without bound. Langfuse reads `query_log`, looking back at most 30 days. Existing stacks can add the file by hand; see [ClickHouse system logs](docs/self-hosting.md#clickhouse-system-logs).
