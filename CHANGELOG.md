@@ -13,8 +13,8 @@ Notes for v2.1.2 and earlier are on the [GitHub releases page](https://github.co
 ### New Features
 
 - **Pseudonymous identity mode**: Send traces without your home directory, user ID, or repository names in readable form. See [Identity pseudonymization](docs/privacy.md#identity-pseudonymization).
-- **Training review records**: Turn raw traces into OpenAI Chat, Anthropic Messages, or ShareGPT records for review, with a required secret scan. See [Training review records](README.md#training-review-records---format).
-- **Feedback scores**: Rate the last trace as good or bad from Pi with `/langfuse-score`. See [/langfuse-score](README.md#langfuse-score).
+- **Training review records**: Turn raw traces into OpenAI Chat, Anthropic Messages, or ShareGPT records for review, with a required secret scan. See [Training review records](docs/export.md#training-review-records---format).
+- **Feedback scores**: Rate the last trace as good or bad from Pi with `/langfuse-score`. See [/langfuse-score](docs/commands.md#langfuse-score).
 
 ### Breaking Changes
 
@@ -23,8 +23,8 @@ Notes for v2.1.2 and earlier are on the [GitHub releases page](https://github.co
 
 ### Added
 
-- Added the `/langfuse-score <good|bad> [comment]` command. It writes a `user_feedback` score (`good` = 1, `bad` = 0) on the current session's last finalized trace and redacts the comment first. See [/langfuse-score](README.md#langfuse-score).
-- Added the prompt scores `last_tool_is_error`, `edit_write_call_count`, and `ask_user_wait_ms`, the time that [pi-ask](https://github.com/FasalZein/pi-ask) dialogs were open. See [Prompt scores](README.md#prompt-scores).
+- Added the `/langfuse-score <good|bad> [comment]` command. It writes a `user_feedback` score (`good` = 1, `bad` = 0) on the current session's last finalized trace and redacts the comment first. See [/langfuse-score](docs/commands.md#langfuse-score).
+- Added the prompt scores `last_tool_is_error`, `edit_write_call_count`, and `ask_user_wait_ms`, the time that [pi-ask](https://github.com/FasalZein/pi-ask) dialogs were open. See [Prompt scores](docs/scores.md).
 - Added the `captureProvenance` field to raw `provider_request` and `assistant_output` records. For each content field it states whether capture policy or payload limits changed the value. Raw `provider_request` records also add `serverSideContext`, the names of fields such as `previous_response_id` that refer to context held by the provider. See [Truncation and privacy](docs/architecture.md#truncation-and-privacy).
 
 #### Pseudonymous identity mode
@@ -39,7 +39,7 @@ Refs: `b8c638b`
 
 Added `pi-langfuse-export --format openai-chat|anthropic-messages|sharegpt`. Besides the usual artifacts, it writes `training-index.<format>.jsonl` with one record per normally completed assistant generation, taken from raw traces captured with `PI_LANGFUSE_RAW_PROVIDER_REQUEST=full`. Samples that cannot be shown complete and unambiguous are rejected, and `report.json` counts the reasons.
 
-`--license <text>` and `--consent unknown|granted|denied` (config `exportLicense` and `exportConsent`) copy your declarations into every record, and `--consent denied` refuses the export. The option requires a completed TruffleHog scan, refuses `--no-trufflehog`, and always uses redaction and pseudonymous identity. The records are for review and do not grant training rights. See [Training review records](README.md#training-review-records---format).
+`--license <text>` and `--consent unknown|granted|denied` (config `exportLicense` and `exportConsent`) copy your declarations into every record, and `--consent denied` refuses the export. The option requires a completed TruffleHog scan, refuses `--no-trufflehog`, and always uses redaction and pseudonymous identity. The records are for review and do not grant training rights. See [Training review records](docs/export.md#training-review-records---format).
 
 ### Changed
 

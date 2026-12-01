@@ -179,9 +179,14 @@ if (!commands.includes("langfuse-status")) {
 	}
 	for (const documentationPath of [
 		"docs/architecture.md",
+		"docs/commands.md",
+		"docs/configuration.md",
+		"docs/export.md",
 		"docs/extension-settings-best-practices.md",
 		"docs/migration.md",
 		"docs/privacy.md",
+		"docs/raw-traces.md",
+		"docs/scores.md",
 		"docs/self-hosting.md",
 		"docs/troubleshooting.md",
 	]) {
