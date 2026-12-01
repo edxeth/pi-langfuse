@@ -267,7 +267,13 @@ function clickhouseSystemLogsFile() {
         <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
     </error_log>
 
-    <!-- Not touched: query_log (Langfuse reads it), asynchronous_insert_log (already 3 days). -->
+    <!-- Langfuse reads query_log: background migrations track their queries
+         there and the web usage report looks back up to 30 days. -->
+    <query_log>
+        <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+    </query_log>
+
+    <!-- Not touched: asynchronous_insert_log (already 3 days). -->
 </clickhouse>
 `;
 }

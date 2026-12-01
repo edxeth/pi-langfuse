@@ -52,9 +52,9 @@ Set `PI_LANGFUSE_AUTOSTART=1` to force autostart when the configuration does not
 ClickHouse writes its own diagnostic tables in the `system` database and, by default, keeps them forever; on a busy local stack they can outgrow the Langfuse data by many gigabytes. Local init writes `clickhouse-system-logs.xml` (mode `0644`, because ClickHouse runs as UID 101) and mounts it read-only into the ClickHouse service at `/etc/clickhouse-server/config.d/pi-langfuse-system-logs.xml`. The file:
 
 - turns off `trace_log`, `metric_log`, `asynchronous_metric_log`, `query_metric_log`, `opentelemetry_span_log`, and `processors_profile_log`;
-- keeps `text_log` (level `warning`) and `part_log` for 7 days and `error_log` for 30 days.
+- keeps `text_log` (level `warning`) and `part_log` for 7 days, and `error_log` and `query_log` for 30 days.
 
-`query_log` is left alone because Langfuse reads it.
+Langfuse reads `query_log`: background migrations track their queries there, and the web app's usage report looks back up to 30 days. 30 days of it is enough.
 
 Stacks created before this file existed can add it by hand. Run every command in the stack directory, in a quiet window: no Pi session has sent traces for several minutes and no Langfuse background migration is running (`docker compose logs langfuse-worker`). If you cannot confirm that, wait.
 
@@ -72,14 +72,14 @@ Stacks created before this file existed can add it by hand. Run every command in
 6. Check the result:
    - the image and mounts from step 2 are unchanged, apart from the new config file;
    - `docker compose exec clickhouse grep -cE "<(trace_log|metric_log|asynchronous_metric_log|query_metric_log|opentelemetry_span_log|processors_profile_log)>" /var/lib/clickhouse/preprocessed_configs/config.xml` prints `0`: the six logs are gone from the merged config;
-   - `docker compose exec clickhouse sh -c 'clickhouse-client --user clickhouse --password "$CLICKHOUSE_PASSWORD" -n -q "SYSTEM FLUSH LOGS; SHOW CREATE TABLE system.text_log; SHOW CREATE TABLE system.part_log; SHOW CREATE TABLE system.error_log"' | grep -o "TTL event_date + toIntervalDay([0-9]*)"` prints the days `7`, `7` and `30`, in that order;
+   - `docker compose exec clickhouse sh -c 'clickhouse-client --user clickhouse --password "$CLICKHOUSE_PASSWORD" -n -q "SYSTEM FLUSH LOGS; SHOW CREATE TABLE system.text_log; SHOW CREATE TABLE system.part_log; SHOW CREATE TABLE system.error_log; SHOW CREATE TABLE system.query_log"' | grep -o "TTL event_date + toIntervalDay([0-9]*)"` prints the days `7`, `7`, `30` and `30`, in that order;
    - `docker compose exec clickhouse sh -c 'clickhouse-client --user clickhouse --password "$CLICKHOUSE_PASSWORD" -q "SELECT count() FROM system.query_log WHERE event_time > now() - 300"'` prints more than `0`: query logging, which Langfuse reads, still works;
    - Langfuse still shows the newest trace from step 2, and a new Pi prompt arrives as a new trace;
    - the worker logs since step 5 show none of the error lines from step 4.
 
 A disabled log keeps its old table on disk, so do not test for its absence. To roll back, restore `docker-compose.yml.bak` and repeat steps 2 (image check), 4 and 5. This restores logging, not history that a TTL has already deleted.
 
-ClickHouse keeps the tables of disabled logs and renames a log table whose definition changed (for example to `text_log_1`), with their old rows, so the change frees no disk on an existing stack by itself. Dropping those tables is a separate decision, taken only after the checks above pass, naming each table: never `system.query_log` or its `query_log_<n>` archives, and nothing in the `default` database.
+ClickHouse keeps the tables of disabled logs and renames a log table whose definition changed (for example to `text_log_1`), with their old rows, so the change frees no disk on an existing stack by itself. Dropping those tables is a separate decision, taken only after the checks above pass, naming each table: never `system.query_log`, and nothing in the `default` database. A `query_log_<n>` archive still holds the query history Langfuse reads, so before dropping it copy its last 30 days back: `INSERT INTO system.query_log SELECT * FROM system.query_log_<n> WHERE event_date >= today() - 30`.
 
 ## Remote instances
 
