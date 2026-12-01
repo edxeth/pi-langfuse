@@ -8,6 +8,10 @@ Notes for v2.1.2 and earlier are on the [GitHub releases page](https://github.co
 
 - Local `/langfuse-init` now writes `clickhouse-system-logs.xml` and mounts it read-only into ClickHouse's `config.d`. It turns off six ClickHouse diagnostic logs that nothing in the stack reads and keeps `text_log` and `part_log` for 7 days and `error_log` and `query_log` for 30 days, so these tables no longer grow without bound. Langfuse reads `query_log`, looking back at most 30 days. Existing stacks can add the file by hand; see [ClickHouse system logs](docs/self-hosting.md#clickhouse-system-logs).
 
+### Changed
+
+- Changed the README to a short overview. The full settings table, command flags, prompt score details, raw trace record types, and the export and training record rules moved unchanged to [Configuration](docs/configuration.md), [Commands](docs/commands.md), [Prompt scores](docs/scores.md), [Raw traces](docs/raw-traces.md), and [Export pipeline](docs/export.md). Links to the old README sections for these topics no longer resolve.
+
 ## [3.0.0] - 2026-10-28
 
 ### New Features
