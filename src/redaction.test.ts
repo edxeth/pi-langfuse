@@ -5,6 +5,7 @@ import {
 	redactString,
 	sanitizeForTelemetry,
 	scanForSecrets,
+	withHistoryRedaction,
 	withRedactionSnapshot,
 } from "./redaction.js";
 
@@ -404,6 +405,31 @@ describe("redaction", () => {
 		expect(output).not.toContain(hexBlob);
 	});
 
+	it("gives standalone attachments the same fingerprints and token precedence as embedded blobs", () => {
+		const chunk = "aB0+cD1/".repeat(520);
+		for (const part of [
+			"image",
+			`AKIA${"B".repeat(16)}/end`,
+			`ASIA${"C".repeat(16)}/end`,
+			`AIza${"D".repeat(35)}/end`,
+			"password",
+			"token=synthetic-secret",
+		]) {
+			for (const [prefix, suffix] of [
+				["", ""],
+				["/", "="],
+				["+", "=="],
+				["//", "/"],
+			]) {
+				const data = prefix + chunk + part + suffix;
+				// Spaces preserve word boundaries but force the general free-text path.
+				const embedded = redactString(config, ` ${data} `, {});
+				expect(embedded).toContain("[REDACTED:long-base64-blob:");
+				expect(redactString(config, data, {})).toBe(embedded.slice(1, -1));
+			}
+		}
+	});
+
 	it("redacts binary/image-like object fields", () => {
 		const sanitized = sanitizeForTelemetry(config, {
 			image: `data:image/png;base64,${"A".repeat(140)}`,
@@ -594,6 +620,49 @@ describe("redaction", () => {
 		// After the scope, every call collects again.
 		redactString(config, "e sk-proj-thisisaverylongopenaitestkey", env);
 		expect(reads()).toBe(3);
+	});
+
+	it("rechecks current secrets and identity when the same session resends unchanged history", () => {
+		const session = {};
+		const literal = "new-sensitive-literal";
+		const home = "/home/example";
+		const text = `${"Earlier conversation. ".repeat(30)}${home}/notes ${literal}`;
+		const env: NodeJS.ProcessEnv = {};
+		const read = () =>
+			withHistoryRedaction(session, () =>
+				withRedactionSnapshot(
+					() => sanitizeForTelemetry(config, { text }, env).text,
+				),
+			);
+		expect(read()).toBe(text);
+		env.DEPLOY_TOKEN = literal;
+		expect(read()).not.toContain(literal);
+		delete env.DEPLOY_TOKEN;
+		expect(read()).toBe(text);
+		const updated = {
+			...config,
+			redactionAdditionalSecrets: [literal],
+		};
+		expect(
+			withHistoryRedaction(session, () => redactString(updated, text, env)),
+		).not.toContain(literal);
+		const privateConfig = {
+			...config,
+			identityMode: "pseudonymous" as const,
+			identitySalt: "cd".repeat(32),
+			identityHome: home,
+		};
+		expect(
+			withHistoryRedaction(session, () =>
+				redactString(privateConfig, text, env),
+			),
+		).toBe(text.replace(home, "~"));
+	});
+
+	it("still masks short email addresses and numeric credentials in tiny fields", () => {
+		expect(redactString(config, "a@b.co", {})).toContain("[REDACTED:email:");
+		expect(redactString(config, "pin=7", {})).toBe("pin=[REDACTED:pin]");
+		expect(redactString(config, "otp:42", {})).toBe("otp:[REDACTED:otp]");
 	});
 
 	it("keeps direct redactString calls fresh against env changes", () => {

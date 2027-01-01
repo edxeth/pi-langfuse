@@ -18,7 +18,7 @@ import {
 	boundRawRequestSummaryRecord,
 	isRawRequestSummaryRecord,
 } from "./raw-request-summary.js";
-import { withRedactionSnapshot } from "./redaction.js";
+import { withHistoryRedaction, withRedactionSnapshot } from "./redaction.js";
 import { recordRuntimeError } from "./runtime-diagnostics.js";
 
 // Raw traces hold private prompt/tool data, so new files are owner-only and
@@ -55,6 +55,7 @@ interface QueuedWrite {
 	path: string;
 	config: RawTraceConfig;
 	record: RawTraceRecord;
+	historyOwner?: object;
 }
 
 const writeQueue: QueuedWrite[] = [];
@@ -102,7 +103,11 @@ function flushQueuedRecords() {
 	for (let item = writeQueue.shift(); item; item = writeQueue.shift()) {
 		const { path, config, record } = item;
 		try {
-			const sanitizedRecord = shapeFinalRecord(config, record);
+			const sanitizedRecord = item.historyOwner
+				? withHistoryRedaction(item.historyOwner, () =>
+						shapeFinalRecord(config, record),
+					)
+				: shapeFinalRecord(config, record);
 			appendPrivateTrace(
 				path,
 				`${JSON.stringify(sanitizedRecord, jsonReplacer)}\n`,
@@ -240,6 +245,7 @@ export function appendRawTrace(
 	config: RawTraceConfig,
 	sessionFile: string | undefined,
 	record: RawTraceRecord,
+	historyOwner?: object,
 ) {
 	if (!config.rawTraceEnabled || !sessionFile) return;
 	// An unusable identity policy must never fall back to raw records.
@@ -256,6 +262,6 @@ export function appendRawTrace(
 		recordRuntimeError("Failed to prepare raw trace directory", error);
 		return;
 	}
-	writeQueue.push({ path, config, record });
+	writeQueue.push({ path, config, record, historyOwner });
 	scheduleFlush();
 }

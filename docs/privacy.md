@@ -48,6 +48,8 @@ The policy applies to prompt, system prompt, provider input, assistant output, t
 
 Redaction is enabled by default. The sanitizer covers configured keys, secret-like environment values, configured literal secrets, sensitive object keys, private-key blocks, common bearer and provider tokens, JWTs, `.env` assignments, URL credentials, common PII patterns, data URLs, and large encoded blobs.
 
+When Pi resends conversation history, the extension can skip repeated pattern scans for text that passed unchanged. Each session keeps up to 2,048 SHA-256 fingerprints in memory for this purpose, not copies of the messages. It still checks current secret literals and applies the current identity policy. These fingerprints are not written to traces or exports.
+
 PIN and OTP fields use markers such as `[REDACTED:pin]` without fingerprints. Short codes can be recovered from unsalted hashes by enumerating possible values. Redacting existing PIN and OTP markers also removes their fingerprints; other credential fingerprints remain unchanged.
 
 Set `PI_LANGFUSE_REDACTION_SECRETS` for additional literal values. Set `PI_LANGFUSE_UNREDACTED=1` only for local debugging. The opt-out affects live telemetry and raw traces, not exports.

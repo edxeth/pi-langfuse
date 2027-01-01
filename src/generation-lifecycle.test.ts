@@ -69,6 +69,7 @@ function createHarness(
 	options: {
 		captureMessageUpdates?: boolean;
 		hasTrace?: boolean;
+		rawTraceEnabled?: boolean;
 		additionalSecrets?: string[];
 		traceOutputMaxChars?: number;
 		/** Every `getRuntime` call waits for this promise; a rejection fails it. */
@@ -90,6 +91,8 @@ function createHarness(
 ) {
 	const testConfig: Config = {
 		...config,
+		// The harness records raw events for inspection unless explicitly disabled.
+		rawTraceEnabled: options.rawTraceEnabled ?? true,
 		captureMessageUpdates:
 			options.captureMessageUpdates ?? config.captureMessageUpdates,
 		redactionAdditionalSecrets:
@@ -216,6 +219,73 @@ function createHarness(
 }
 
 describe("generation input provenance", () => {
+	it("does not serialize image data for raw byte counts when raw tracing is off", async () => {
+		const { handlers, generations, rawRecords, ctx } = createHarness({
+			rawTraceEnabled: false,
+		});
+		let reads = 0;
+		const image = {
+			type: "image",
+			get data() {
+				reads++;
+				return "YWJj".repeat(4096);
+			},
+		};
+		const messages = [
+			{ role: "user", content: [{ type: "text", text: "caption" }, image] },
+		];
+		await handlers.beforeProviderRequest(
+			{ payload: { messages } } as never,
+			ctx,
+		);
+		await handlers.messageStart({ message: { role: "assistant" } }, ctx);
+		expect(generations[0]?.body.input).toEqual([
+			{ role: "user", content: "caption" },
+		]);
+		// Retry identity still sees the complete image even without raw data.
+		expect(reads).toBe(1);
+		expect(rawRecords).toEqual([]);
+	});
+
+	it("reads long image turns once for summaries, apart from wire size and retry identity", async () => {
+		const { handlers, generations, rawRecords, ctx } = createHarness();
+		const question = "What does this show? ".repeat(40);
+		const content = [
+			{ type: "text", text: question },
+			{ type: "image", data: "YWJj".repeat(4096), mimeType: "image/png" },
+		];
+		let reads = 0;
+		const messages = [
+			{
+				role: "user",
+				get content() {
+					reads += 1;
+					return content;
+				},
+			},
+		];
+		await handlers.beforeProviderRequest(
+			{ payload: { model: "test", system: "separate", messages } } as never,
+			ctx,
+		);
+		await handlers.messageStart({ message: { role: "assistant" } }, ctx);
+
+		expect(generations[0]?.body.input).toEqual([
+			{ role: "system", content: "separate" },
+			{ role: "user", content: question },
+		]);
+		expect(rawRecords[0]).toMatchObject({
+			systemPrompt: "separate",
+			messagesSummary: [
+				{ role: "user", content: `${question.slice(0, 199)}…` },
+			],
+			estimatedBytes: Buffer.byteLength(
+				JSON.stringify([{ role: "user", content }]),
+			),
+		});
+		expect(reads).toBeLessThanOrEqual(3);
+	});
+
 	// The context event is system-free and arrives before request transforms;
 	// the generation input must describe the observed provider request instead
 	// (audit #2), with the fallback clearly marked as context-derived.

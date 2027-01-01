@@ -16,8 +16,9 @@ import {
 	type PromptState,
 	type TurnState,
 } from "./lifecycle-types.js";
+import type { MessageSummary } from "./raw-request-summary.js";
 import type { redactionMetadata } from "./redaction.js";
-import { isSensitiveKey } from "./redaction.js";
+import { isSensitiveKey, withHistoryRedaction } from "./redaction.js";
 import { recordRuntimeError } from "./runtime-diagnostics.js";
 import type { SessionContextLike, SessionState } from "./session-state.js";
 import type {
@@ -33,15 +34,20 @@ import type {
 	writeRawTrace,
 } from "./telemetry-helpers.js";
 import {
-	type CapturedProviderRequest,
 	captureProviderRequest,
+	type ProviderRequestContents,
 	projectAssistantOutput,
+	providerRequestContents,
 	providerRequestIdentity,
 	providerRequestProvenance,
 	providerRequestSource,
 	providerRequestTraceRecord,
-	summarizeProviderRequestContents,
 } from "./telemetry-helpers.js";
+
+interface ProviderInputSnapshot {
+	field: ProviderRequestContents["field"];
+	messages: MessageSummary[];
+}
 
 export interface GenerationLifecycleDependencies {
 	getConfig: () => Config;
@@ -502,17 +508,13 @@ export function createGenerationLifecycleHandlers(
 		generationState: GenerationState,
 		prompt: PromptState,
 		config: Config,
-		capture?: CapturedProviderRequest,
+		request?: ProviderInputSnapshot,
 	) => {
 		if (generationState.inputSnapshot !== undefined) return;
-		if (capture?.contents) {
-			generationState.inputSnapshot = summarizeProviderRequestContents(
-				config,
-				capture.contents,
-				capture.systemInstruction,
-			);
+		if (request) {
+			generationState.inputSnapshot = request.messages;
 			generationState.metadata.requestSource = providerRequestSource(
-				capture.contents.field,
+				request.field,
 			);
 			return;
 		}
@@ -572,9 +574,8 @@ export function createGenerationLifecycleHandlers(
 		}>;
 		prompt.lastContextMessages = messages;
 		if (!deps.canTrace(config)) return;
-		prompt.lastMessages = deps.summarizeMessages(
-			config,
-			event.messages as Array<{ role?: string; content?: unknown }>,
+		prompt.lastMessages = withHistoryRedaction(state, () =>
+			deps.summarizeMessages(config, messages),
 		);
 	};
 
@@ -609,7 +610,7 @@ export function createGenerationLifecycleHandlers(
 		event: BeforeProviderRequestEvent,
 		config: Config,
 		reqModel: string | undefined,
-		capture: CapturedProviderRequest,
+		request: ProviderInputSnapshot | undefined,
 	) => {
 		if (!deps.canTrace(config) || !prompt.trace) return;
 		// Identity covers the complete payload; the truncated display
@@ -620,7 +621,7 @@ export function createGenerationLifecycleHandlers(
 			newRequest: true,
 			requestFingerprint: providerRequestIdentity(event.payload),
 		});
-		applyInputSnapshot(generationState, prompt, config, capture);
+		applyInputSnapshot(generationState, prompt, config, request);
 		generationState.requestModel = reqModel;
 		generationState.modelParameters = extractModelParameters(event.payload);
 	};
@@ -637,55 +638,60 @@ export function createGenerationLifecycleHandlers(
 
 		try {
 			attachPendingTurnInput(prompt, turn);
+			const display = withHistoryRedaction(state, () =>
+				deps.summarizeProviderPayload(config, event.payload, state.model),
+			);
 			const payloadSummaryText = deps.safeJson(
 				config,
-				deps.summarizeProviderPayload(config, event.payload, state.model),
+				display,
 				config.providerPayloadMaxChars,
 			);
 			const payload = asRecord(event.payload);
 			const reqModel = getRequestModel(event.payload) || state.model;
-			const capture = captureProviderRequest(payload);
-			const { fallbackMessages, requestSource } = providerRequestProvenance(
-				capture,
-				prompt.lastContextMessages,
-			);
-			const rawSummary =
-				config.rawTraceProviderRequestMode === "summary"
-					? deps.summarizeRawProviderRequestContents(
-							config,
-							capture.contents,
-							fallbackMessages,
-							capture.systemInstruction,
-						)
-					: undefined;
-			const writeProviderRequestTrace = () => {
-				if (config.rawTraceProviderRequestMode === "off") return undefined;
-				// When the payload carries no recognizable request contents, the
-				// prompt context is recorded as a diagnostic summary only: provenance
-				// is marked and no wire metrics are claimed for contents that were
-				// never observed in a payload.
-				return providerRequestTraceRecord({
-					captureMode:
-						config.rawTraceProviderRequestMode === "full" ? "full" : "summary",
-					turnIndex: turn.index,
-					model: reqModel,
-					requestSource,
+			let contents: ProviderRequestContents | undefined;
+			const mode = config.rawTraceProviderRequestMode;
+			if (config.rawTraceEnabled && state.sessionFile && mode !== "off") {
+				const capture = captureProviderRequest(payload);
+				contents = capture.contents;
+				const { fallbackMessages, requestSource } = providerRequestProvenance(
 					capture,
-					systemInstruction:
-						config.rawTraceProviderRequestMode === "full"
-							? capture.systemInstruction
-							: rawSummary?.systemPrompt,
-					payloadCaptured: config.captureProviderPayload,
-					payloadSummary: config.captureProviderPayload
-						? payloadSummaryText
-						: undefined,
-					messagesSummary: rawSummary?.messagesSummary,
-					messagesSummaryOmitted: rawSummary?.messagesSummaryOmitted,
-				});
-			};
-			const providerRequestTrace = writeProviderRequestTrace();
-			if (providerRequestTrace) {
-				deps.writeRawTrace(config, state, providerRequestTrace);
+					prompt.lastContextMessages,
+				);
+				const rawSummary =
+					mode === "summary"
+						? deps.summarizeRawProviderRequestContents(
+								config,
+								contents,
+								fallbackMessages,
+								capture.systemInstruction,
+								display.messages,
+							)
+						: undefined;
+				deps.writeRawTrace(
+					config,
+					state,
+					providerRequestTraceRecord({
+						captureMode: mode,
+						turnIndex: turn.index,
+						model: reqModel,
+						requestSource,
+						capture,
+						systemInstruction:
+							mode === "full"
+								? capture.systemInstruction
+								: rawSummary?.systemPrompt,
+						payloadCaptured: config.captureProviderPayload,
+						payloadSummary: config.captureProviderPayload
+							? payloadSummaryText
+							: undefined,
+						messagesSummary: rawSummary?.messagesSummary,
+						messagesSummaryOmitted: rawSummary?.messagesSummaryOmitted,
+					}),
+				);
+			} else {
+				// The generation still needs its source, but only raw records use
+				// the byte count that serializes the whole conversation.
+				contents = providerRequestContents(payload);
 			}
 
 			recordTurnRequest(config, turn, reqModel, payloadSummaryText);
@@ -696,7 +702,9 @@ export function createGenerationLifecycleHandlers(
 				event,
 				config,
 				reqModel,
-				capture,
+				contents && display.messages
+					? { field: contents.field, messages: display.messages }
+					: undefined,
 			);
 		} catch {
 			// Provider diagnostics and turn-input telemetry must not interrupt the request.

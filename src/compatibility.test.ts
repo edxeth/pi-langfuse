@@ -204,7 +204,7 @@ const telemetry = vi.hoisted(() => {
 			shutdown: vi.fn(async () => undefined),
 		}),
 	);
-	const AsyncHooksContextManager = vi.fn(() => ({
+	const AsyncLocalStorageContextManager = vi.fn(() => ({
 		enable: vi.fn(function (this: unknown) {
 			return this;
 		}),
@@ -274,7 +274,7 @@ const telemetry = vi.hoisted(() => {
 		LangfuseClient,
 		LangfuseSpanProcessor,
 		BasicTracerProvider,
-		AsyncHooksContextManager,
+		AsyncLocalStorageContextManager,
 		context,
 		trace,
 		tracing,
@@ -291,7 +291,7 @@ const telemetry = vi.hoisted(() => {
 			LangfuseClient.mockClear();
 			LangfuseSpanProcessor.mockClear();
 			BasicTracerProvider.mockClear();
-			AsyncHooksContextManager.mockClear();
+			AsyncLocalStorageContextManager.mockClear();
 			tracing.propagateAttributes.mockClear();
 			tracing.startObservation.mockClear();
 			tracing.setLangfuseTracerProvider.mockClear();
@@ -311,7 +311,7 @@ vi.mock("@opentelemetry/api", () => ({
 	trace: telemetry.trace,
 }));
 vi.mock("@opentelemetry/context-async-hooks", () => ({
-	AsyncHooksContextManager: telemetry.AsyncHooksContextManager,
+	AsyncLocalStorageContextManager: telemetry.AsyncLocalStorageContextManager,
 }));
 vi.mock("@opentelemetry/sdk-trace-base", () => ({
 	BasicTracerProvider: telemetry.BasicTracerProvider,

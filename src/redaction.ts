@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, hash } from "node:crypto";
 import { type IdentityConfig, identityTransformFor } from "./identity.js";
 
 export interface RedactionConfig extends IdentityConfig {
@@ -45,7 +45,12 @@ const REQUEST_KEY_PATTERN = /^request_key$/i;
 const BINARY_KEY_PATTERN =
 	/(image|screenshot|attachment|media|binary|blob|base64|data[_-]?url|file[_-]?bytes|content[_-]?bytes)/i;
 
-const SECRET_PATTERNS: Array<{ reason: string; pattern: RegExp }> = [
+const SECRET_PATTERNS: Array<{
+	reason: string;
+	pattern: RegExp;
+	/** Non-global necessary condition, checked on the current text before a costly match. */
+	requires?: RegExp;
+}> = [
 	{
 		reason: "private-key",
 		pattern:
@@ -148,12 +153,14 @@ const SECRET_PATTERNS: Array<{ reason: string; pattern: RegExp }> = [
 	},
 	{
 		reason: "telegram-bot-token",
+		requires: /:A/,
 		// Telegram does not publish a token grammar. Accept the common A-prefixed
 		// shape and the 34/35-character lengths found in examples and detectors.
 		pattern: boundedSecretPattern("[0-9]{5,16}:A[A-Za-z0-9_-]{33,34}"),
 	},
 	{
 		reason: "discord-bot-token",
+		requires: /discord/i,
 		// Discord does not publish its token grammar. Require same-line context
 		// within 80 characters; newer formats may be missed.
 		pattern: boundedSecretPattern(
@@ -175,16 +182,21 @@ const SECRET_PATTERNS: Array<{ reason: string; pattern: RegExp }> = [
 	},
 	{
 		reason: "url-embedded-credentials",
+		requires: /:\/\//,
 		pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@[^\s]+/gi,
 	},
 	{
+		// Split {min,} into a fixed prefix and a simple greedy tail here and
+		// below. V8 can consume the tail without stacking a retry per image byte.
 		reason: "data-url",
-		pattern: /\bdata:[^\s;,]+(?:;[^\s,]+)?,[A-Za-z0-9+/=_-]{40,}/g,
+		pattern:
+			/\bdata:[^\s;,]+(?:;[^\s,]+)?,[A-Za-z0-9+/=_-]{40}[A-Za-z0-9+/=_-]*/g,
 	},
 
 	{
 		reason: "long-base64-blob",
-		pattern: /\b(?:[A-Za-z0-9+/]{120,}={0,2}|[A-Za-z0-9_-]{160,})\b/g,
+		pattern:
+			/\b(?:[A-Za-z0-9+/]{120}[A-Za-z0-9+/]*={0,2}|[A-Za-z0-9_-]{160}[A-Za-z0-9_-]*)\b/g,
 	},
 	{
 		reason: "long-hex-blob",
@@ -338,6 +350,8 @@ function isLineValueStop(ch: string) {
  */
 function scanSecretAssignments(input: string): SecretAssignmentScan {
 	const replacements: SecretReplacement[] = [];
+	if (!input.includes(":") && !input.includes("="))
+		return { replacements, allResolved: true };
 	let allResolved = true;
 	const len = input.length;
 	// Quote that ends the text of the last failed quoted-key candidate, or -1.
@@ -887,10 +901,8 @@ function scanSecretAssignments(input: string): SecretAssignmentScan {
 		let keyEnd = keyStart;
 		while (keyEnd < len && isQuotedKeyChar(input[keyEnd])) keyEnd += 1;
 		const close = backslashRunEnd(keyEnd);
-		const colon = isSensitiveKey(input.slice(keyStart, keyEnd))
-			? keyColon(keyEnd, close)
-			: -1;
-		if (colon < 0) {
+		const colon = keyColon(keyEnd, close);
+		if (colon < 0 || !isSensitiveKey(input.slice(keyStart, keyEnd))) {
 			candidateClose = candidateCloseAfter(openQuote, keyEnd);
 			candidateOpenRun = escapeRunOf(openQuote);
 			return keyStart;
@@ -905,16 +917,19 @@ function scanSecretAssignments(input: string): SecretAssignmentScan {
 		);
 	};
 
+	// Check for a separator before normalizing or caching a key. Otherwise
+	// each run of letters in an encoded image looks like a new key.
+	let separatorEnd = 0;
 	/** Unquoted-key candidate spanning [spanStart, spanEnd). */
 	const scanUnquotedKey = (spanStart: number, spanEnd: number): number => {
-		const key = input.slice(spanStart, spanEnd);
-		if (!isSensitiveKey(key)) {
-			return spanEnd;
-		}
-		const s = skipSeparatorJunk(spanEnd);
+		// A serialized whitespace escape (\\n, \\t, \\r) also looks like a
+		// word. Don't rescan the rest of the same run for each of them.
+		if (spanEnd > separatorEnd) separatorEnd = skipSeparatorJunk(spanEnd);
+		const s = separatorEnd;
 		if (s >= len || (input[s] !== ":" && input[s] !== "=")) {
 			return spanEnd;
 		}
+		if (!isSensitiveKey(input.slice(spanStart, spanEnd))) return spanEnd;
 		return parseValue(s + 1, spanStart, spanEnd, true);
 	};
 
@@ -1182,22 +1197,99 @@ function applyReplacements(input: string, replacements: SecretReplacement[]) {
 	return parts.join("");
 }
 
+/**
+ * A standalone base64 attachment is one long-base64-blob match. Its word
+ * boundaries leave a leading slash (JPEG) and trailing padding outside the
+ * fingerprint. Fall back for other boundaries, embedded text, or prefixes
+ * of earlier token rules that can match within the base64 alphabet.
+ * Padding cannot hide an assignment: after the first "=" there is at most
+ * one more "=", not a numeric code or a six-character value.
+ */
+function maskStandaloneBlob(input: string): string {
+	if (
+		input.length < 4096 ||
+		!/^[+/]?[A-Za-z0-9][A-Za-z0-9+/]*[A-Za-z0-9]={0,2}$/.test(input)
+	)
+		return input;
+	if (
+		input.includes("AIza") ||
+		input.includes("AKIA") ||
+		input.includes("ASIA")
+	)
+		return input;
+	const start = input[0] === "/" || input[0] === "+" ? 1 : 0;
+	const end =
+		input.length - (input.endsWith("==") ? 2 : input.endsWith("=") ? 1 : 0);
+	return (
+		input.slice(0, start) +
+		blobPlaceholder("long-base64-blob", input.slice(start, end)) +
+		input.slice(end)
+	);
+}
+
+// Only repeated history uses this shortcut. No message content, exact
+// secrets, or redacted replacements survive the synchronous scan here.
+const MAX_HISTORY_DIGESTS = 2048;
+const historyBySession = new WeakMap<object, Set<string>>();
+let activeHistory: Set<string> | undefined;
+
+/** Share unchanged-text checks within this session, never across sessions. */
+export function withHistoryRedaction<T>(session: object, fn: () => T): T {
+	let history = historyBySession.get(session);
+	if (!history) {
+		history = new Set<string>();
+		historyBySession.set(session, history);
+	}
+	const previous = activeHistory;
+	activeHistory = history;
+	try {
+		return fn();
+	} finally {
+		activeHistory = previous;
+	}
+}
+
 /** Callers check that redaction is enabled and the input is not empty. */
 function redactStringWithSecrets(
-	input: string,
+	text: string,
 	exactSecrets: ExactSecret[],
 ): string {
+	// No exact secret fits below this length. Assignments and short email
+	// addresses still need the regular scan.
+	if (text.length < MIN_EXACT_SECRET_LENGTH && !/[:=@]/.test(text)) return text;
+
+	// Full UTF-16 code units distinguish lone surrogates from U+FFFD.
+	// Small fields aren't worth hashing and images have their own fast path.
+	const history = activeHistory;
+	const digest =
+		history && text.length >= 256 && text.length <= 65_536
+			? hash("sha256", Buffer.from(text, "utf16le"))
+			: undefined;
+	// Exact secrets can change between requests. A match needs the full
+	// pipeline in order. The caller still applies the current identity policy.
+	if (
+		digest &&
+		history?.has(digest) &&
+		!exactSecrets.some((secret) => text.includes(secret.value))
+	)
+		return text;
+
+	// Keep the normal exact-secret and PII passes on the resulting marker.
+	const input = maskStandaloneBlob(text);
 	// Secret assignments are parsed by one shared forward tokenization. When
 	// any value extent is unprovable, the whole string is omitted per the
 	// omit-suspicious-text policy; provable values get structure-preserving
 	// redaction placeholders.
 	const scan = scanSecretAssignments(input);
 	if (!scan.allResolved) return SUSPICIOUS_TEXT_MARKER;
-	let output = applyReplacements(input, scan.replacements);
+	let output = scan.replacements.length
+		? applyReplacements(input, scan.replacements)
+		: input;
 
 	// Regex patterns run before exact secrets so longer pattern matches
 	// are not fragmented by shorter exact-secret replacements.
-	for (const { reason, pattern } of SECRET_PATTERNS) {
+	for (const { reason, pattern, requires } of SECRET_PATTERNS) {
+		if (requires && !requires.test(output)) continue;
 		output = output.replace(pattern, (match) =>
 			reason.endsWith("blob") || reason === "data-url"
 				? blobPlaceholder(reason, match)
@@ -1220,10 +1312,15 @@ function redactStringWithSecrets(
 	}
 
 	// Existing derivatives can contain low-entropy fingerprints from older capture.
-	return output.replace(
+	output = output.replace(
 		/\[REDACTED:((?:[a-z0-9-]+-)?(?:pin|otp)):[0-9a-f]+\]/g,
 		"[REDACTED:$1]",
 	);
+	if (history && digest && output === text) {
+		if (history.size >= MAX_HISTORY_DIGESTS) history.clear();
+		history.add(digest);
+	}
+	return output;
 }
 
 export function redactString(
@@ -1444,7 +1541,8 @@ export function scanForSecrets(
 		}
 	}
 
-	for (const { reason, pattern } of SECRET_PATTERNS) {
+	for (const { reason, pattern, requires } of SECRET_PATTERNS) {
+		if (requires && !requires.test(input)) continue;
 		const matches = input.match(pattern);
 		if (matches?.length) addFinding(findings, reason, matches.length);
 	}

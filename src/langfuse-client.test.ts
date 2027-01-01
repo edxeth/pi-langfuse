@@ -97,7 +97,7 @@ const mocks = vi.hoisted(() => {
 		tracerProviders.push(provider);
 		return provider;
 	});
-	const AsyncHooksContextManager = vi.fn(() => ({
+	const AsyncLocalStorageContextManager = vi.fn(() => ({
 		enable: vi.fn(function (this: unknown) {
 			return this;
 		}),
@@ -149,7 +149,7 @@ const mocks = vi.hoisted(() => {
 		LangfuseClient,
 		LangfuseSpanProcessor,
 		BasicTracerProvider,
-		AsyncHooksContextManager,
+		AsyncLocalStorageContextManager,
 		scoresCreate,
 		tracerProviders,
 		context,
@@ -168,7 +168,7 @@ vi.mock("@opentelemetry/api", () => ({
 	trace: mocks.trace,
 }));
 vi.mock("@opentelemetry/context-async-hooks", () => ({
-	AsyncHooksContextManager: mocks.AsyncHooksContextManager,
+	AsyncLocalStorageContextManager: mocks.AsyncLocalStorageContextManager,
 }));
 vi.mock("@opentelemetry/sdk-trace-base", () => ({
 	BasicTracerProvider: mocks.BasicTracerProvider,
@@ -650,7 +650,8 @@ describe("langfuse v5 runtime facade", () => {
 		const fresh = await import("./langfuse-client.js");
 
 		const lf = await fresh.getRuntime(config);
-		const manager = mocks.AsyncHooksContextManager.mock.results.at(-1)?.value;
+		const manager =
+			mocks.AsyncLocalStorageContextManager.mock.results.at(-1)?.value;
 
 		expect(lf).toBeDefined();
 		expect(manager?.disable).toHaveBeenCalledTimes(1);

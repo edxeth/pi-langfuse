@@ -301,98 +301,45 @@ function requestItemCount(contents: ProviderRequestContents | undefined) {
 	return contents ? providerRequestItemCount(contents) : undefined;
 }
 
-/** Bounded display summary of recognized request contents. */
+// Only Chat and Google display a separate instruction as a leading item.
+// Responses instructions belong in the raw system field, not the input list.
+function hasLeadingInstruction(contents: ProviderRequestContents) {
+	return contents.field === "messages" || contents.field === "contents";
+}
+
+/** One bounded, redacted view for the turn, generation and raw preview. */
 function summarizeProviderRequestForDisplay(
 	config: Config,
 	contents: ProviderRequestContents | undefined,
 	systemInstruction?: string,
 ) {
 	if (!contents) return undefined;
-	if (contents.field === "contents") {
-		return summarizeGoogleContents(config, contents.items, systemInstruction);
-	}
-	if (contents.field === "input-items") {
-		return summarizeProviderRequestInput(config, contents.items);
-	}
-	if (contents.field === "input-text") {
-		return summarizeProviderRequestInput(config, contents.text);
-	}
-	return withLeadingSystemInstruction(
-		config,
-		summarizeMessages(
-			config,
-			contents.items as Array<{ role?: string; content?: unknown }>,
-		),
-		systemInstruction,
-	);
-}
-
-/**
- * Summarize captured provider request contents for generation inputs using
- * the existing full per-item bounds and redaction. Raw provider records use a
- * separate compact preview path.
- */
-export function summarizeProviderRequestContents(
-	config: Config,
-	contents: ProviderRequestContents | undefined,
-	systemInstruction?: string,
-) {
-	if (!contents) return undefined;
-	if (contents.field === "contents") {
-		return summarizeGoogleContents(config, contents.items, systemInstruction);
-	}
-	if (contents.field === "input-items") {
-		return summarizeProviderRequestInput(config, contents.items);
-	}
-	if (contents.field === "input-text") {
-		return summarizeProviderRequestInput(config, contents.text);
-	}
-	return withLeadingSystemInstruction(
-		config,
-		summarizeMessages(
-			config,
-			contents.items as Array<{ role?: string; content?: unknown }>,
-		),
-		systemInstruction,
-	);
-}
-
-function summarizeRawContents(
-	config: Config,
-	contents: ProviderRequestContents,
-): MessageSummary[] | undefined {
-	if (contents.field === "contents") {
-		return summarizeGoogleContents(config, contents.items, undefined);
-	}
-	if (contents.field === "input-items") {
-		return summarizeProviderRequestInput(config, contents.items);
-	}
-	if (contents.field === "input-text") {
-		return summarizeProviderRequestInput(config, contents.text);
-	}
-	return summarizeMessages(
-		config,
-		contents.items as Array<{ role?: string; content?: unknown }>,
-	);
-}
-
-/** Per-message summary of the request, with the item count it was cut from. */
-function rawRequestSummarySource(
-	config: Config,
-	contents: ProviderRequestContents | undefined,
-	fallbackMessages: unknown,
-): { summary: MessageSummary[] | undefined; count: number } | undefined {
-	if (contents) {
-		return {
-			summary: summarizeRawContents(config, contents),
-			count: providerRequestItemCount(contents),
-		};
-	}
-	if (!Array.isArray(fallbackMessages)) return undefined;
-	return {
-		summary: summarizeProviderRequestMessages(config, fallbackMessages),
-		count: fallbackMessages.length,
-	};
+	return withRedactionSnapshot(() => {
+		if (contents.field === "input-items" || contents.field === "input-text") {
+			return summarizeProviderRequestInput(
+				config,
+				contents.field === "input-items" ? contents.items : contents.text,
+			);
+		}
+		const messages =
+			contents.field === "contents"
+				? summarizeGoogleContents(config, contents.items)
+				: summarizeMessages(
+						config,
+						contents.items as Array<{ role?: string; content?: unknown }>,
+					);
+		if (systemInstruction && hasLeadingInstruction(contents)) {
+			messages.unshift({
+				role: "system",
+				content: telemetryText(
+					config,
+					systemInstruction,
+					config.traceInputMaxChars,
+				),
+			});
+		}
+		return messages;
+	});
 }
 
 /**
@@ -404,13 +351,20 @@ export function summarizeRawProviderRequestContents(
 	contents: ProviderRequestContents | undefined,
 	fallbackMessages: unknown,
 	systemInstruction?: string,
+	displayMessages = summarizeProviderRequestForDisplay(
+		config,
+		contents,
+		systemInstruction,
+	),
 ): {
 	messagesSummary: MessageSummary[] | undefined;
 	messagesSummaryOmitted: number | undefined;
 	systemPrompt: string | undefined;
 } {
-	const source = rawRequestSummarySource(config, contents, fallbackMessages);
-	if (!source?.summary) {
+	const messages = contents
+		? displayMessages
+		: summarizeProviderRequestMessages(config, fallbackMessages);
+	if (!messages) {
 		return {
 			messagesSummary: undefined,
 			messagesSummaryOmitted: undefined,
@@ -418,40 +372,33 @@ export function summarizeRawProviderRequestContents(
 		};
 	}
 
-	const systemInstructionText = systemInstruction
-		? telemetryText(config, systemInstruction, config.traceInputMaxChars)
-		: undefined;
-	const selected = source.summary.slice(-RAW_REQUEST_SUMMARY_MAX_MESSAGES);
+	const leading =
+		contents && systemInstruction && hasLeadingInstruction(contents);
+	const systemInstructionText = leading
+		? messages[0]?.content
+		: systemInstruction
+			? telemetryText(config, systemInstruction, config.traceInputMaxChars)
+			: undefined;
+	const count = contents
+		? providerRequestItemCount(contents)
+		: Array.isArray(fallbackMessages)
+			? fallbackMessages.length
+			: 0;
+	const selected = (leading ? messages.slice(1) : messages).slice(
+		-RAW_REQUEST_SUMMARY_MAX_MESSAGES,
+	);
 	// The writer shapes this summary again and enforces the same bounds on
 	// the final result; see `raw-request-summary.ts`.
 	const fitted = fitRawRequestSummary({
 		systemPrompt: systemInstructionText,
 		messages: selected,
-		omitted: Math.max(0, source.count - selected.length),
+		omitted: Math.max(0, count - selected.length),
 	});
 	return {
 		messagesSummary: rawSummaryItems(fitted),
 		messagesSummaryOmitted: fitted.omitted,
 		systemPrompt: fitted.systemPrompt,
 	};
-}
-
-/** Prepend a bounded system-instruction summary item when one was observed. */
-function withLeadingSystemInstruction(
-	config: Config,
-	summary: Array<{ role: string; content: string }> | undefined,
-	systemInstruction: string | undefined,
-) {
-	if (!summary || !systemInstruction) return summary;
-	summary.unshift({
-		role: "system",
-		content: telemetryText(
-			config,
-			systemInstruction,
-			config.traceInputMaxChars,
-		),
-	});
-	return summary;
 }
 
 const GOOGLE_CONTENTS_ITEM_WINDOW = 40;
@@ -521,15 +468,7 @@ function summarizeGoogleContentsItem(
 	};
 }
 
-/**
- * Summarize Google Generative AI request contents: per-item bounded, with the
- * separate system instruction (when observed) as the leading system item.
- */
-function summarizeGoogleContents(
-	config: Config,
-	items: unknown[],
-	systemInstruction: string | undefined,
-) {
+function summarizeGoogleContents(config: Config, items: unknown[]) {
 	const selected = items
 		.slice(-GOOGLE_CONTENTS_ITEM_WINDOW)
 		.map((item) => summarizeGoogleContentsItem(config, item));
@@ -537,16 +476,6 @@ function summarizeGoogleContents(
 		selected.unshift({
 			role: "system",
 			content: `[truncated ${items.length - GOOGLE_CONTENTS_ITEM_WINDOW} earlier item(s)]`,
-		});
-	}
-	if (systemInstruction) {
-		selected.unshift({
-			role: "system",
-			content: telemetryText(
-				config,
-				systemInstruction,
-				config.traceInputMaxChars,
-			),
 		});
 	}
 	return selected;
@@ -1188,15 +1117,22 @@ export function writeRawTrace(
 	state: SessionState<PromptState>,
 	record: { type: string } & Record<string, unknown>,
 ) {
-	appendRawTrace(config, state.sessionFile, {
-		...rawTraceBase(
-			state,
-			typeof record.turnIndex === "number" ? record.turnIndex : undefined,
-		),
-		redaction: redactionMetadata(config),
-		traceId: state.promptState?.trace?.id,
-		...record,
-	});
+	appendRawTrace(
+		config,
+		state.sessionFile,
+		{
+			...rawTraceBase(
+				state,
+				typeof record.turnIndex === "number" ? record.turnIndex : undefined,
+			),
+			redaction: redactionMetadata(config),
+			traceId: state.promptState?.trace?.id,
+			...record,
+		},
+		record.type === "provider_request" && record.captureMode === "full"
+			? state
+			: undefined,
+	);
 }
 
 export function buildTraceTags(

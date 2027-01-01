@@ -155,6 +155,22 @@ describe("source metadata", () => {
 		expect(metadata).not.toHaveProperty("git_commit");
 	});
 
+	it.runIf(process.platform !== "win32")(
+		"keeps line breaks in an unborn repository's name out of the branch field",
+		async () => {
+			const root = mkdtempSync(join(tmpdir(), "pi-langfuse-multiline-"));
+			roots.push(root);
+			const name = "first\nsecond\nthird";
+			const repo = join(root, name);
+			mkdirSync(repo);
+			git(repo, ["init", "-b", "fresh"]);
+			expect(await collectSourceMetadata(repo)).toMatchObject({
+				repo_root_name: name,
+				git_branch: "fresh",
+			});
+		},
+	);
+
 	it("lets the event loop run while git answers", async () => {
 		// Prompt start awaits this; synchronous git calls froze Pi for their
 		// whole duration, about 30 ms on an idle machine.

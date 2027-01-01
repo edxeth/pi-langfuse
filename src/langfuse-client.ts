@@ -9,7 +9,7 @@ import {
 	startObservation,
 } from "@langfuse/tracing";
 import { context, trace as otelTrace } from "@opentelemetry/api";
-import { AsyncHooksContextManager } from "@opentelemetry/context-async-hooks";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import {
 	defaultResource,
 	resourceFromAttributes,
@@ -208,7 +208,7 @@ class RuntimeIdGenerator {
 
 let runtime: RuntimeState | null = null;
 let runtimeTransition: Promise<void> = Promise.resolve();
-let registeredContextManager: AsyncHooksContextManager | undefined;
+let registeredContextManager: AsyncLocalStorageContextManager | undefined;
 // Deadlines belong to HTTP requests, not the operations awaiting them. A
 // score gets the export budget: both retry transient failures inside it.
 const DEFAULT_EXPORT_TIMEOUT_MS = 10_000;
@@ -494,7 +494,7 @@ function createServiceResource() {
 
 function ensureOtelContextManager() {
 	if (registeredContextManager) return true;
-	const manager = new AsyncHooksContextManager().enable();
+	const manager = new AsyncLocalStorageContextManager().enable();
 	if (context.setGlobalContextManager(manager)) {
 		registeredContextManager = manager;
 		return true;

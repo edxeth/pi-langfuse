@@ -45,15 +45,13 @@ interface GitIdentity {
 }
 
 /**
- * Work-tree root, commit, and branch. One rev-parse answers all three in a
- * repository with commits; a repository without commits makes it fail on
- * `HEAD`, so the separate queries run then.
+ * Ask for the work tree, commit and branch together. An unborn HEAD makes
+ * the command fail, so retry without revisions before asking for the branch.
  */
 async function gitIdentity(cwd: string): Promise<GitIdentity | undefined> {
+	const workTree = ["rev-parse", "--is-inside-work-tree", "--show-toplevel"];
 	const combined = await optionalGit(cwd, [
-		"rev-parse",
-		"--is-inside-work-tree",
-		"--show-toplevel",
+		...workTree,
 		"HEAD",
 		"--abbrev-ref",
 		"HEAD",
@@ -64,12 +62,12 @@ async function gitIdentity(cwd: string): Promise<GitIdentity | undefined> {
 		const branch = lines[3] && lines[3] !== "HEAD" ? lines[3] : undefined;
 		return { gitRoot: lines[1], commit: lines[2], branch };
 	}
-	const [inside, gitRoot, branch] = await Promise.all([
-		optionalGit(cwd, ["rev-parse", "--is-inside-work-tree"]),
-		optionalGit(cwd, ["rev-parse", "--show-toplevel"]),
-		optionalGit(cwd, ["branch", "--show-current"]),
-	]);
-	if (inside !== "true" || !gitRoot) return undefined;
+	// If revision lookup failed, retry just the work-tree probe. Don't
+	// spawn a branch process for a directory outside a repository.
+	const root = await optionalGit(cwd, workTree);
+	const gitRoot = root?.match(/^true\r?\n([\s\S]+)$/)?.[1];
+	if (!gitRoot) return undefined;
+	const branch = await optionalGit(cwd, ["branch", "--show-current"]);
 	return { gitRoot, branch: branch || undefined };
 }
 
