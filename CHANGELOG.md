@@ -4,10 +4,12 @@ Notes for v2.1.2 and earlier are on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [3.1.1] - 2027-01-01
+
 ### Changed
 
-- Reduced CPU work when sending images and long conversations. The extension summarizes each provider request once, skips repeated pattern scans for unchanged history within a session, and uses async local storage to track spans. It no longer measures raw request size when raw capture is off.
-- Pi starts fewer Git processes outside repositories and in repositories without commits.
+- Reduced CPU work when sending images and long conversations. The extension summarizes each provider request once, skips repeated pattern scans for unchanged history within a session, and uses async local storage to track spans. It no longer measures raw request size when raw capture is off. To recognize unchanged history, each session keeps up to 2,048 SHA-256 text fingerprints in memory; see [Redaction](docs/privacy.md#redaction).
+- The extension starts fewer Git processes outside repositories and in repositories without commits.
 
 ## [3.1.0] - 2026-12-01
 
